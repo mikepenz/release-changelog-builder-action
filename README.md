@@ -346,6 +346,7 @@ A full set list of possible output values for this action.
 | `outputs.categorized_prs`   | Count of PRs which were successfully categorized as part of the action.                                                   |
 | `outputs.open_prs`          | Count of open PRs. Only fetched if `includeOpen` is enabled.                                                              |
 | `outputs.uncategorized_prs` | Count of PRs which were not categorized as part of the action.                                                            |
+| `outputs.ignored_prs`       | Count of PRs which were ignored, as they have a label configured in `ignore_labels`.                                      |
 | `outputs.changed_files`     | Count of changed files in this release.                                                                                   |
 | `outputs.additions`         | Count of code additions in this release (lines).                                                                          |
 | `outputs.deletions`         | Count of code deletions in this release (lines).                                                                          |
@@ -546,6 +547,7 @@ Table of supported placeholders allowed to be used in the `template` and `empty_
 | `#{{CHANGES}}`             | The count of total changes (lines).                                                                |           |
 | `#{{COMMITS}}`             | The count of commits in this release.                                                              |           |
 | `#{{CONTRIBUTORS}}`        | The contributors of this release. Based on PR Authors only.                                        |           |
+| `#{{EXTERNAL_CONTRIBUTORS}}` | The contributors of this release, without the repository owner (`#{{OWNER}}`). Based on PR Authors only. |           |
 | `#{{NEW_CONTRIBUTORS}}`    | The contributors whose first PR was merged in this release. Requires `fetchNewContributors`.       |           |
 | `#{{CATEGORIZED_COUNT}}`   | The count of PRs which were categorized                                                            |           |
 | `#{{UNCATEGORIZED_COUNT}}` | The count of PRs and changes which were not categorized. No label overlapping with category labels |           |
@@ -566,6 +568,8 @@ Table of supported placeholders allowed to be used in the `pr_template` configur
 | `#{{CREATED_AT}}`  | The ISO time, the pull request was created at.                                                     |
 | `#{{MERGED_AT}}`   | The ISO time, the pull request was merged at.                                                      |
 | `#{{MERGE_SHA}}`   | The commit SHA, the pull request was merged with.                                                  |
+| `#{{BRANCH}}`      | The source branch of the pull request.                                                             |
+| `#{{BASE_BRANCH}}` | The target branch of the pull request.                                                             |
 | `#{{AUTHOR}}`      | Author creating and opening the pull request.                                                      |
 | `#{{AUTHOR_NAME}}` | The name of the Author creating and opening the pull request (Can be empty).                       |
 | `#{{LABELS}}`      | The labels associated with this pull request, joined by `,`.                                       |
