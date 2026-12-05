@@ -65437,14 +65437,16 @@ function buildChangelog(diffInfo, origPrs, options) {
     setOutput('categorized', JSON.stringify(transformedCategorized));
     // construct final changelog
     const changelogStrings = buildChangelogStrings(categories, prStrings);
-    core_info(`✒️ Wrote ${changelogStrings.categorized.length} categorized pull requests down`);
-    core_info(`✒️ Wrote ${changelogStrings.uncategorized.length} non categorized pull requests down`);
-    core_info(`✒️ Wrote ${changelogStrings.open.length} open pull requests down`);
-    core_info(`✒️ Wrote ${changelogStrings.ignored.length} ignored pull requests down`);
-    setOutput('categorized_prs', changelogStrings.categorized.length);
-    setOutput('uncategorized_prs', changelogStrings.uncategorized.length);
-    setOutput('open_prs', changelogStrings.open.length);
-    setOutput('ignored_prs', changelogStrings.ignored.length);
+    // count the PRs, not the characters of the strings they were rendered into
+    const { categorizedList, uncategorizedList, openList, ignoredList } = prStrings;
+    core_info(`✒️ Wrote ${categorizedList.length} categorized pull requests down`);
+    core_info(`✒️ Wrote ${uncategorizedList.length} non categorized pull requests down`);
+    core_info(`✒️ Wrote ${openList.length} open pull requests down`);
+    core_info(`✒️ Wrote ${ignoredList.length} ignored pull requests down`);
+    setOutput('categorized_prs', categorizedList.length);
+    setOutput('uncategorized_prs', uncategorizedList.length);
+    setOutput('open_prs', openList.length);
+    setOutput('ignored_prs', ignoredList.length);
     // collect all contributors
     const contributorsSet = new Set(prs.map(pr => `@${pr.author}`));
     const contributorsArray = Array.from(contributorsSet);
