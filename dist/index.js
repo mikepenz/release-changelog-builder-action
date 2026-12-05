@@ -67341,64 +67341,41 @@ function dist_omit(obj, ...keys) {
 
 class GithubRepository extends BaseRepository {
     async getDiffRemote(owner, repo, base, head, includeOnlyPaths) {
-        let changedFilesCount = 0;
-        let additionCount = 0;
-        let deletionCount = 0;
-        let changeCount = 0;
         const pathFilteringEnabled = (includeOnlyPaths && includeOnlyPaths.length > 0) == true;
+        const patterns = includeOnlyPaths || [];
+        const matchesPatterns = (filename) => patterns.some(p => filename.startsWith(p));
         if (pathFilteringEnabled) {
             core_info(`ℹ️ Path filtering enabled with patterns: ${includeOnlyPaths?.join(', ')}`);
         }
-        // Fetch comparisons recursively until we don't find any commits
-        // This is because the GitHub API limits the number of commits returned in a single response.
+        // Fetch the commits of the comparison page by page, as the GitHub API limits the number of commits returned in a single response.
+        // The pages are in chronological order, the changed files of the complete range are only included in the first page.
         let allCommits = [];
-        let compareHead = head;
-        while (true) {
+        let changedFiles = undefined;
+        for (let page = 1;; page++) {
             const compareResult = await this.octokit.repos.compareCommits({
                 owner,
                 repo,
                 base,
-                head: compareHead
+                head,
+                per_page: 100,
+                page
             });
-            if (compareResult.data.total_commits === 0) {
+            changedFiles ??= compareResult.data.files || [];
+            allCommits = allCommits.concat(compareResult.data.commits);
+            if (compareResult.data.commits.length === 0 || allCommits.length >= compareResult.data.total_commits) {
                 break;
             }
-            // When no path filtering is enabled, we can use the aggregate file stats from compare API
-            if (!pathFilteringEnabled) {
-                const files = compareResult.data.files || [];
-                changedFilesCount += files.length;
-                for (const file of files) {
-                    additionCount += file.additions;
-                    deletionCount += file.deletions;
-                    changeCount += file.changes;
-                }
-                allCommits = compareResult.data.commits.concat(allCommits);
-            }
-            else {
-                // With path filtering, we will collect all commits here first; counting is done per commit after fetching their files
-                allCommits = compareResult.data.commits.concat(allCommits);
-            }
-            compareHead = `${compareResult.data.commits[0].sha}^`;
         }
         core_info(`ℹ️ Found ${allCommits.length} commits from the GitHub API for ${owner}/${repo}`);
         let filteredCommits = allCommits;
         if (pathFilteringEnabled) {
             // Make an extra API call per commit to determine modified files and filter by includeOnlyPaths
-            const patterns = includeOnlyPaths || [];
             const commitsAfterFilter = [];
             for (const commit of allCommits) {
                 try {
                     const commitResp = await this.octokit.repos.getCommit({ owner, repo, ref: commit.sha });
                     const files = commitResp.data.files || [];
-                    const matchingFiles = files.filter(f => patterns.some(p => f.filename.startsWith(p)));
-                    if (matchingFiles.length > 0) {
-                        // count only matching files
-                        changedFilesCount += matchingFiles.length;
-                        for (const file of matchingFiles) {
-                            additionCount += file.additions || 0;
-                            deletionCount += file.deletions || 0;
-                            changeCount += file.changes || 0;
-                        }
+                    if (files.some(f => matchesPatterns(f.filename))) {
                         commitsAfterFilter.push(commit);
                     }
                 }
@@ -67407,9 +67384,21 @@ class GithubRepository extends BaseRepository {
                 }
             }
             filteredCommits = commitsAfterFilter;
+            // only count the changes of matching files
+            changedFiles = changedFiles?.filter(f => matchesPatterns(f.filename));
+        }
+        // The aggregated changes of the complete range (like `git diff base...head`), not the sum of the changes per commit, which would
+        // count a file modified by multiple commits (e.g. a commit of a PR and the merge commit of the PR) multiple times.
+        let additionCount = 0;
+        let deletionCount = 0;
+        let changeCount = 0;
+        for (const file of changedFiles || []) {
+            additionCount += file.additions;
+            deletionCount += file.deletions;
+            changeCount += file.changes;
         }
         return {
-            changedFiles: changedFilesCount,
+            changedFiles: changedFiles?.length || 0,
             additions: additionCount,
             deletions: deletionCount,
             changes: changeCount,
