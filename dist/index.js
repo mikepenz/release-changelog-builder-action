@@ -65470,6 +65470,8 @@ function buildInfoMapAndFillPlaceholderContext(prData, template, groupedPlacehol
         let renderedTemplate = template;
         renderedTemplate = renderTemplateAndFillPlaceholderContext(renderedTemplate, prArrayTemplateContext, groupedPlaceholders, customPlaceholdersTemplateContext, config);
         renderedTemplate = renderTemplateAndFillPlaceholderContext(renderedTemplate, prTemplateContext, groupedPlaceholders, customPlaceholdersTemplateContext, config);
+        // remove the array placeholders this PR has no values for, so they don't end up in the changelog or the `categorized` output
+        renderedTemplate = cleanupPlaceholders(renderedTemplate);
         infoMap.set(pr, renderedTemplate);
     }
     return infoMap;
@@ -65865,10 +65867,14 @@ function cleanupPrPlaceholders(template, placeholders) {
     }
     return transformed;
 }
+/**
+ * Removes the array placeholders which were not filled, as they are only provided if the PR has values for them.
+ * Covers placeholders with and without a property, e.g. `#{{ASSIGNEES[*]}}`, `#{{APPROVERS[0]}}` or `#{{REVIEWS[*].author}}`.
+ */
 function cleanupPlaceholders(template) {
     let transformed = template;
     for (const phs of ['REVIEWS', 'REFERENCED', 'ASSIGNEES', 'REVIEWERS', 'APPROVERS']) {
-        transformed = transformed.replaceAll(new RegExp(`#\\{\\{${phs}\\[.+?\\]\\..*?\\}\\}`, 'gu'), '');
+        transformed = transformed.replaceAll(new RegExp(`#\\{\\{${phs}\\[.+?\\](?:\\..*?)?\\}\\}`, 'gu'), '');
     }
     return transformed;
 }

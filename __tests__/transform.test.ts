@@ -887,3 +887,17 @@ test('PR titles with $-escape sequences render verbatim', async () => {
   expect(out).toContain('* weird $& and $1 and $$ chars by @octocat in #101')
   expect(out).toContain("* edge $` and $' and $0 and $<name> by @octocat in #102")
 })
+
+test('Array placeholders without values are removed', async () => {
+  const customConfig = Object.assign({}, DefaultConfiguration)
+  customConfig.categories = [{title: '## Features', labels: ['feature']}]
+  customConfig.pr_template =
+    '- #{{TITLE}} | assignees: #{{ASSIGNEES[*]}} | first: #{{ASSIGNEES[0]}} | second: #{{ASSIGNEES[1]}} | approvers: #{{APPROVERS[*]}} | reviewers: #{{REVIEWERS[0]}} | reviews: #{{REVIEWS[*].author}}'
+  const prs = [{...mkPr(1, 'Assigned', 'feature'), assignees: ['alice']}, mkPr(2, 'Unassigned', 'feature')]
+
+  const assigned = '- Assigned | assignees: alice | first: alice | second:  | approvers:  | reviewers:  | reviews: '
+  const unassigned = '- Unassigned | assignees:  | first:  | second:  | approvers:  | reviewers:  | reviews: '
+  expect(buildChangelogTest(customConfig, prs, repositoryUtils)).toStrictEqual(`## Features\n\n${assigned}\n${unassigned}\n\n`)
+  // the entries are provided as the `categorized` output
+  expect(customConfig.categories[0].entries).toStrictEqual([assigned, unassigned])
+})
