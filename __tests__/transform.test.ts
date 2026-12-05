@@ -901,3 +901,21 @@ test('Array placeholders without values are removed', async () => {
   // the entries are provided as the `categorized` output
   expect(customConfig.categories[0].entries).toStrictEqual([assigned, unassigned])
 })
+
+test('Array placeholder cleanup removes REFERENCED and REVIEWERS properties', async () => {
+  const customConfig = Object.assign({}, DefaultConfiguration)
+  customConfig.categories = [{title: '## Features', labels: ['feature']}]
+  customConfig.pr_template =
+    '- #{{TITLE}} | refs: #{{REFERENCED[*].number}} | first: #{{REFERENCED[0]}} | reviewers: #{{REVIEWERS[*].login}}'
+  const out = buildChangelogTest(customConfig, [mkPr(1, 'Plain', 'feature')], repositoryUtils)
+  expect(out).toStrictEqual('## Features\n\n- Plain | refs:  | first:  | reviewers: \n\n')
+})
+
+test('Array placeholder cleanup does not swallow surrounding text', async () => {
+  const customConfig = Object.assign({}, DefaultConfiguration)
+  customConfig.categories = [{title: '## Features', labels: ['feature']}]
+  // malformed / unrelated placeholder-like text must stay untouched, and only the real placeholder is removed
+  customConfig.pr_template = '- #{{TITLE}} | #{{ASSIGNEES[0}} keep [x]}} | #{{ASSIGNEES[*]}}| tail #{{UNKNOWN[0]}}'
+  const out = buildChangelogTest(customConfig, [mkPr(1, 'Plain', 'feature')], repositoryUtils)
+  expect(out).toStrictEqual('## Features\n\n- Plain | #{{ASSIGNEES[0}} keep [x]}} | | tail #{{UNKNOWN[0]}}\n\n')
+})
