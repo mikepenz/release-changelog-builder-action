@@ -826,7 +826,7 @@ function cleanupPrPlaceholders(template: string, placeholders: PlaceholderGroup)
 function cleanupPlaceholders(template: string): string {
   let transformed = template
   for (const phs of ['REVIEWS', 'REFERENCED', 'ASSIGNEES', 'REVIEWERS', 'APPROVERS']) {
-    transformed = transformed.replaceAll(new RegExp(`#\\{\\{${phs}\\[.+?\\](?:\\..*?)?\\}\\}`, 'gu'), '')
+    transformed = transformed.replaceAll(new RegExp(`#\\{\\{${phs}\\[[^\\]}]+\\](?:\\.[^}]*)?\\}\\}`, 'gu'), '')
   }
   return transformed
 }
