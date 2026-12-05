@@ -98,6 +98,20 @@ outputs:
     description: Count of uncategorized pull requests
   open_prs:
     description: Count of open pull requests. Only fetched if `includeOpen` is enabled.
+  ignored_prs:
+    description: Count of pull requests which were ignored, as they have a label configured in `ignore_labels`
+  categorized:
+    description: The categorized pull requests used to build the changelog as serialized JSON
+  changed_files:
+    description: Count of changed files in this release
+  additions:
+    description: Count of code additions in this release (lines)
+  deletions:
+    description: Count of code deletions in this release (lines)
+  changes:
+    description: Total count of changes in this release (lines)
+  commits:
+    description: Count of commits which have been added in this release
   cache:
     description: 'Cache containing this runs data. Allows to re-use collected information multiple times to generate different release notes.'
 runs:
