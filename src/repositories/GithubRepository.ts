@@ -10,48 +10,33 @@ import moment from 'moment'
 
 export class GithubRepository extends BaseRepository {
   async getDiffRemote(owner: string, repo: string, base: string, head: string, includeOnlyPaths?: string[] | null): Promise<DiffInfo> {
-    let changedFilesCount = 0
-    let additionCount = 0
-    let deletionCount = 0
-    let changeCount = 0
-
     const pathFilteringEnabled = (includeOnlyPaths && includeOnlyPaths.length > 0) == true
+    const patterns = includeOnlyPaths || []
+    const matchesPatterns = (filename: string): boolean => patterns.some(p => filename.startsWith(p))
     if (pathFilteringEnabled) {
       core.info(`ℹ️ Path filtering enabled with patterns: ${includeOnlyPaths?.join(', ')}`)
     }
 
-    // Fetch comparisons recursively until we don't find any commits
-    // This is because the GitHub API limits the number of commits returned in a single response.
+    // Fetch the commits of the comparison page by page, as the GitHub API limits the number of commits returned in a single response.
+    // The pages are in chronological order, the changed files of the complete range are only included in the first page.
     let allCommits: RestEndpointMethodTypes['repos']['compareCommits']['response']['data']['commits'] = []
-    let compareHead = head
+    let changedFiles: RestEndpointMethodTypes['repos']['compareCommits']['response']['data']['files'] = undefined
 
-    while (true) {
+    for (let page = 1; ; page++) {
       const compareResult = await this.octokit.repos.compareCommits({
         owner,
         repo,
         base,
-        head: compareHead
+        head,
+        per_page: 100,
+        page
       })
-      if (compareResult.data.total_commits === 0) {
+      changedFiles ??= compareResult.data.files || []
+      allCommits = allCommits.concat(compareResult.data.commits)
+
+      if (compareResult.data.commits.length === 0 || allCommits.length >= compareResult.data.total_commits) {
         break
       }
-
-      // When no path filtering is enabled, we can use the aggregate file stats from compare API
-      if (!pathFilteringEnabled) {
-        const files = compareResult.data.files || []
-        changedFilesCount += files.length
-        for (const file of files) {
-          additionCount += file.additions
-          deletionCount += file.deletions
-          changeCount += file.changes
-        }
-        allCommits = compareResult.data.commits.concat(allCommits)
-      } else {
-        // With path filtering, we will collect all commits here first; counting is done per commit after fetching their files
-        allCommits = compareResult.data.commits.concat(allCommits)
-      }
-
-      compareHead = `${compareResult.data.commits[0].sha}^`
     }
 
     core.info(`ℹ️ Found ${allCommits.length} commits from the GitHub API for ${owner}/${repo}`)
@@ -60,22 +45,13 @@ export class GithubRepository extends BaseRepository {
 
     if (pathFilteringEnabled) {
       // Make an extra API call per commit to determine modified files and filter by includeOnlyPaths
-      const patterns = includeOnlyPaths || []
       const commitsAfterFilter: typeof allCommits = []
 
       for (const commit of allCommits) {
         try {
           const commitResp = await this.octokit.repos.getCommit({ owner, repo, ref: commit.sha })
           const files = commitResp.data.files || []
-          const matchingFiles = files.filter(f => patterns.some(p => f.filename.startsWith(p)))
-          if (matchingFiles.length > 0) {
-            // count only matching files
-            changedFilesCount += matchingFiles.length
-            for (const file of matchingFiles) {
-              additionCount += file.additions || 0
-              deletionCount += file.deletions || 0
-              changeCount += file.changes || 0
-            }
+          if (files.some(f => matchesPatterns(f.filename))) {
             commitsAfterFilter.push(commit)
           }
         } catch (e) {
@@ -84,10 +60,23 @@ export class GithubRepository extends BaseRepository {
       }
 
       filteredCommits = commitsAfterFilter
+      // only count the changes of matching files
+      changedFiles = changedFiles?.filter(f => matchesPatterns(f.filename))
+    }
+
+    // The aggregated changes of the complete range (like `git diff base...head`), not the sum of the changes per commit, which would
+    // count a file modified by multiple commits (e.g. a commit of a PR and the merge commit of the PR) multiple times.
+    let additionCount = 0
+    let deletionCount = 0
+    let changeCount = 0
+    for (const file of changedFiles || []) {
+      additionCount += file.additions
+      deletionCount += file.deletions
+      changeCount += file.changes
     }
 
     return {
-      changedFiles: changedFilesCount,
+      changedFiles: changedFiles?.length || 0,
       additions: additionCount,
       deletions: deletionCount,
       changes: changeCount,
@@ -96,6 +85,7 @@ export class GithubRepository extends BaseRepository {
         .filter(commit => commit.sha)
         .map(commit => ({
           sha: commit.sha || '',
+          htmlURL: commit.html_url || '',
           summary: commit.commit.message.split('\n')[0],
           message: commit.commit.message,
           author: commit.author?.login || commit.commit.author?.name || '',
@@ -214,18 +204,59 @@ export class GithubRepository extends BaseRepository {
     pr.reviews = prReviews
   }
 
+  async getNewContributors(owner: string, repo: string, firstMerges: Map<string, moment.Moment>): Promise<Set<string>> {
+    const newContributors = new Set<string>()
+    const authors = Array.from(firstMerges.keys())
+
+    // batch multiple searches into a single GraphQL request, the search only needs the count of matching PRs
+    const batchSize = 20
+    for (let i = 0; i < authors.length; i += batchSize) {
+      const batch = authors.slice(i, i + batchSize)
+      const variables: Record<string, string> = {}
+      const searches = batch.map((author, index) => {
+        const mergedBefore = firstMerges.get(author)?.toISOString()
+        variables[`q${index}`] = `repo:${owner}/${repo} is:pr is:merged author:${author} merged:<${mergedBefore}`
+        return `a${index}: search(type: ISSUE, query: $q${index}, first: 0) { issueCount }`
+      })
+      const declarations = batch.map((_, index) => `$q${index}: String!`).join(', ')
+
+      const result: Record<string, {issueCount: number} | undefined> = await this.octokit.graphql(
+        `query(${declarations}) { ${searches.join(' ')} }`,
+        variables
+      )
+      batch.forEach((author, index) => {
+        if (result[`a${index}`]?.issueCount === 0) {
+          newContributors.add(author)
+        }
+      })
+    }
+
+    core.info(`ℹ️ Identified ${newContributors.size} new contributor(s) out of ${authors.length} author(s) for ${owner}/${repo}`)
+    return newContributors
+  }
+
   get defaultUrl(): string {
     return 'https://api.github.com'
   }
 
   get homeUrl(): string {
-    return this.url?.replace('api.', '') || 'https://github.com'
+    if (this.homeUrlOverride) {
+      return this.homeUrlOverride
+    }
+    const url = (this.url || this.defaultUrl).replace(/\/+$/, '')
+    // GitHub Enterprise Server serves its REST API below `/api/v3` of the web url
+    const enterpriseServerUrl = url.replace(/\/api(?:\/v3)?$/i, '')
+    if (enterpriseServerUrl !== url) {
+      return enterpriseServerUrl
+    }
+    // github.com and GitHub Enterprise Cloud with data residency (`*.ghe.com`) serve their API from an `api.` subdomain
+    return url.replace(/^(https?:\/\/)api\./i, '$1')
   }
 
   private octokit: Octokit
 
-  constructor(token: string, url: string | undefined, repositoryPath: string) {
-    super(token, url, repositoryPath)
+  constructor(token: string, url: string | undefined, repositoryPath: string, homeUrl?: string) {
+    super(token, url, repositoryPath, homeUrl)
     this.url = url || this.defaultUrl
 
     // load octokit instance

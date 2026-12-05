@@ -189,15 +189,17 @@ export function buildChangelog(diffInfo: DiffInfo, origPrs: PullRequestInfo[], o
   // construct final changelog
   const changelogStrings = buildChangelogStrings(categories, prStrings)
 
-  core.info(`✒️ Wrote ${changelogStrings.categorized.length} categorized pull requests down`)
-  core.info(`✒️ Wrote ${changelogStrings.uncategorized.length} non categorized pull requests down`)
-  core.info(`✒️ Wrote ${changelogStrings.open.length} open pull requests down`)
-  core.info(`✒️ Wrote ${changelogStrings.ignored.length} ignored pull requests down`)
+  // count the PRs, not the characters of the strings they were rendered into
+  const {categorizedList, uncategorizedList, openList, ignoredList} = prStrings
+  core.info(`✒️ Wrote ${categorizedList.length} categorized pull requests down`)
+  core.info(`✒️ Wrote ${uncategorizedList.length} non categorized pull requests down`)
+  core.info(`✒️ Wrote ${openList.length} open pull requests down`)
+  core.info(`✒️ Wrote ${ignoredList.length} ignored pull requests down`)
 
-  core.setOutput('categorized_prs', changelogStrings.categorized.length)
-  core.setOutput('uncategorized_prs', changelogStrings.uncategorized.length)
-  core.setOutput('open_prs', changelogStrings.open.length)
-  core.setOutput('ignored_prs', changelogStrings.ignored.length)
+  core.setOutput('categorized_prs', categorizedList.length)
+  core.setOutput('uncategorized_prs', uncategorizedList.length)
+  core.setOutput('open_prs', openList.length)
+  core.setOutput('ignored_prs', ignoredList.length)
 
   // collect all contributors
   const contributorsSet: Set<string> = new Set(prs.map(pr => `@${pr.author}`))
@@ -206,10 +208,15 @@ export function buildChangelog(diffInfo: DiffInfo, origPrs: PullRequestInfo[], o
   const externalContributorString = contributorsArray.filter(value => value !== `@${options.owner}`).join(', ')
   core.setOutput('contributors', contributorsArray.join(','))
 
+  // collect contributors whose first PR was merged in this release (requires `fetchNewContributors`)
+  const newContributorsArray = Array.from(new Set(prs.filter(pr => pr.newContributor).map(pr => `@${pr.author}`)))
+  core.setOutput('new_contributors', newContributorsArray.join(','))
+
   const releaseNotesTemplateContext = buildReleaseNotesTemplateContext(
     changelogStrings,
     contributorsString,
     externalContributorString,
+    newContributorsArray.join(', '),
     prStrings,
     diffInfo,
     options
@@ -263,6 +270,9 @@ function buildInfoMapAndFillPlaceholderContext(
       config
     )
 
+    // remove the array placeholders this PR has no values for, so they don't end up in the changelog or the `categorized` output
+    renderedTemplate = cleanupPlaceholders(renderedTemplate)
+
     infoMap.set(pr, renderedTemplate)
   }
 
@@ -281,7 +291,7 @@ function buildPrStringsAndFillCategoryEntries(
   const uncategorizedPrs: string[] = []
 
   // bring elements in order
-  prLoop: for (const [pr, body] of prInfoMap) {
+  for (const [pr, body] of prInfoMap) {
     if (
       haveCommonElementsArr(
         ignoredLabels.map(lbl => lbl.toLocaleLowerCase('en')),
@@ -300,10 +310,10 @@ function buildPrStringsAndFillCategoryEntries(
     const filteredCategories = filterCategoriesByPrType(categories, pr)
     for (const category of filteredCategories) {
       const [matched, consumed] = recursiveCategorizePr(category, pr, body)
-      if (consumed) {
-        continue prLoop
-      }
       matchedOnce = matchedOnce || matched
+      if (consumed) {
+        break // consumed PRs won't show up in any category after
+      }
     }
 
     if (!matchedOnce) {
@@ -407,6 +417,7 @@ function buildReleaseNotesTemplateContext(
   changelogStrings: ChangelogStrings,
   contributorsString: string,
   externalContributorString: string,
+  newContributorsString: string,
   prStrings: PrStrings,
   diffInfo: DiffInfo,
   options: ReleaseNotesOptions
@@ -429,6 +440,7 @@ function buildReleaseNotesTemplateContext(
   // fill special collected contributors
   releaseNotesTemplateContext.set('CONTRIBUTORS', contributorsString)
   releaseNotesTemplateContext.set('EXTERNAL_CONTRIBUTORS', externalContributorString)
+  releaseNotesTemplateContext.set('NEW_CONTRIBUTORS', newContributorsString)
   // fill other placeholders
   releaseNotesTemplateContext.set('CATEGORIZED_COUNT', categorizedList.length.toString())
   releaseNotesTemplateContext.set('UNCATEGORIZED_COUNT', uncategorizedList.length.toString())
@@ -466,10 +478,13 @@ function recursiveCategorizePr(category: Category, pr: PullRequestInfo, body: st
 
   // only do children if parent also matches
   if (category.categories && matchesParent) {
-    for (const childCategory of category.categories) {
+    for (const childCategory of filterCategoriesByPrType(category.categories, pr)) {
       const [childMatched, childConsumed] = recursiveCategorizePr(childCategory, pr, body)
       matched = matched || childMatched // at least one time it matched
-      consumed = childConsumed
+      if (childConsumed) {
+        consumed = true // a consuming child keeps the PR out of all following categories
+        break
+      }
     }
   }
 
@@ -804,10 +819,14 @@ function cleanupPrPlaceholders(template: string, placeholders: PlaceholderGroup)
   return transformed
 }
 
+/**
+ * Removes the array placeholders which were not filled, as they are only provided if the PR has values for them.
+ * Covers placeholders with and without a property, e.g. `#{{ASSIGNEES[*]}}`, `#{{APPROVERS[0]}}` or `#{{REVIEWS[*].author}}`.
+ */
 function cleanupPlaceholders(template: string): string {
   let transformed = template
   for (const phs of ['REVIEWS', 'REFERENCED', 'ASSIGNEES', 'REVIEWERS', 'APPROVERS']) {
-    transformed = transformed.replaceAll(new RegExp(`#\\{\\{${phs}\\[.+?\\]\\..*?\\}\\}`, 'gu'), '')
+    transformed = transformed.replaceAll(new RegExp(`#\\{\\{${phs}\\[[^\\]}]+\\](?:\\.[^}]*)?\\}\\}`, 'gu'), '')
   }
   return transformed
 }
