@@ -189,15 +189,17 @@ export function buildChangelog(diffInfo: DiffInfo, origPrs: PullRequestInfo[], o
   // construct final changelog
   const changelogStrings = buildChangelogStrings(categories, prStrings)
 
-  core.info(`✒️ Wrote ${changelogStrings.categorized.length} categorized pull requests down`)
-  core.info(`✒️ Wrote ${changelogStrings.uncategorized.length} non categorized pull requests down`)
-  core.info(`✒️ Wrote ${changelogStrings.open.length} open pull requests down`)
-  core.info(`✒️ Wrote ${changelogStrings.ignored.length} ignored pull requests down`)
+  // count the PRs, not the characters of the strings they were rendered into
+  const {categorizedList, uncategorizedList, openList, ignoredList} = prStrings
+  core.info(`✒️ Wrote ${categorizedList.length} categorized pull requests down`)
+  core.info(`✒️ Wrote ${uncategorizedList.length} non categorized pull requests down`)
+  core.info(`✒️ Wrote ${openList.length} open pull requests down`)
+  core.info(`✒️ Wrote ${ignoredList.length} ignored pull requests down`)
 
-  core.setOutput('categorized_prs', changelogStrings.categorized.length)
-  core.setOutput('uncategorized_prs', changelogStrings.uncategorized.length)
-  core.setOutput('open_prs', changelogStrings.open.length)
-  core.setOutput('ignored_prs', changelogStrings.ignored.length)
+  core.setOutput('categorized_prs', categorizedList.length)
+  core.setOutput('uncategorized_prs', uncategorizedList.length)
+  core.setOutput('open_prs', openList.length)
+  core.setOutput('ignored_prs', ignoredList.length)
 
   // collect all contributors
   const contributorsSet: Set<string> = new Set(prs.map(pr => `@${pr.author}`))
