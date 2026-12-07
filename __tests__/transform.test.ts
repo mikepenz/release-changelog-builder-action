@@ -581,7 +581,11 @@ test('Release Diff for github ignores the gitea instance url', async () => {
   const customConfig = Object.assign({}, DefaultConfiguration)
   customConfig.template = '#{{RELEASE_DIFF}}'
 
-  const resultChangelog = buildChangelogTest(customConfig, pullRequestsWithLabels, new GithubRepository('', 'https://github.example.com', '.'))
+  const resultChangelog = buildChangelogTest(
+    customConfig,
+    pullRequestsWithLabels,
+    new GithubRepository('', 'https://github.example.com', '.')
+  )
   expect(resultChangelog).toStrictEqual(`https://github.example.com/mikepenz/test-repo/compare/1.0.0...2.0.0`)
 })
 
@@ -879,10 +883,7 @@ test('PR titles with backtick code spans render verbatim', async () => {
 })
 
 test('PR titles with $-escape sequences render verbatim', async () => {
-  const prs = [
-    mkPr(101, 'weird $& and $1 and $$ chars', 'bug'),
-    mkPr(102, "edge $` and $' and $0 and $<name>", 'bug')
-  ]
+  const prs = [mkPr(101, 'weird $& and $1 and $$ chars', 'bug'), mkPr(102, "edge $` and $' and $0 and $<name>", 'bug')]
   const out = buildChangelogTest(specialCharsConfig, prs, repositoryUtils)
   expect(out).toContain('* weird $& and $1 and $$ chars by @octocat in #101')
   expect(out).toContain("* edge $` and $' and $0 and $<name> by @octocat in #102")

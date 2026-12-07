@@ -64406,6 +64406,65 @@ const external_process_namespaceObject = __WEBPACK_EXTERNAL_createRequire(import
 
 
 
+
+/**
+ * Resolves symlinks for the given path. If the path (or its tail) does not exist yet, the closest existing
+ * ancestor is resolved and the remaining segments are appended.
+ */
+function realpathLenient(target) {
+    const resolved = external_path_namespaceObject.resolve(target);
+    const pending = [];
+    let current = resolved;
+    // eslint-disable-next-line no-constant-condition
+    while (true) {
+        try {
+            const real = external_fs_namespaceObject.realpathSync(current);
+            return pending.length > 0 ? external_path_namespaceObject.join(real, ...pending.reverse()) : real;
+        }
+        catch {
+            const parent = external_path_namespaceObject.dirname(current);
+            if (parent === current) {
+                return resolved;
+            }
+            pending.push(external_path_namespaceObject.basename(current));
+            current = parent;
+        }
+    }
+}
+function isInside(root, candidate) {
+    const rel = external_path_namespaceObject.relative(root, candidate);
+    return rel === '' || (!rel.startsWith('..') && !external_path_namespaceObject.isAbsolute(rel));
+}
+/**
+ * The workspace root; falls back to the current working directory if `GITHUB_WORKSPACE` is not defined.
+ */
+function workspaceRoot() {
+    return external_path_namespaceObject.resolve(external_process_namespaceObject.env.GITHUB_WORKSPACE || process.cwd());
+}
+/**
+ * The runner temp directory; falls back to the OS temp directory if `RUNNER_TEMP` is not defined.
+ */
+function runnerTempDir() {
+    return external_path_namespaceObject.resolve(external_process_namespaceObject.env.RUNNER_TEMP || external_os_namespaceObject.tmpdir());
+}
+/**
+ * Ensures the (symlink resolved) target is located within `GITHUB_WORKSPACE`, or optionally `RUNNER_TEMP`.
+ * Throws a descriptive error otherwise. Returns the resolved (not realpath'd) absolute path.
+ */
+function assertPathInAllowedRoots(target, inputName, allowRunnerTemp) {
+    const resolved = external_path_namespaceObject.resolve(target);
+    const real = realpathLenient(resolved);
+    const roots = [workspaceRoot()];
+    if (allowRunnerTemp) {
+        roots.push(runnerTempDir());
+    }
+    for (const root of roots) {
+        if (isInside(realpathLenient(root), real)) {
+            return resolved;
+        }
+    }
+    throw new Error(`💥 The '${inputName}' input ('${target}') resolves to '${real}', which is outside of the allowed ${allowRunnerTemp ? 'GITHUB_WORKSPACE or RUNNER_TEMP' : 'GITHUB_WORKSPACE'} directory.`);
+}
 /**
  * Resolves the repository path, relatively to the GITHUB_WORKSPACE
  */
@@ -64418,6 +64477,7 @@ function retrieveRepositoryPath(providedPath) {
     core_debug(`GITHUB_WORKSPACE = '${githubWorkspacePath}'`);
     let repositoryPath = providedPath || '.';
     repositoryPath = external_path_namespaceObject.resolve(githubWorkspacePath, repositoryPath);
+    assertPathInAllowedRoots(repositoryPath, 'path', false);
     core_debug(`repositoryPath = '${repositoryPath}'`);
     return repositoryPath;
 }
@@ -64426,13 +64486,14 @@ function writeCacheData(data, cacheOutput) {
     if (cacheOutput && !cacheOutput.startsWith('{')) {
         // legacy handling, originally we allowed cache as direct string.
         // However, this can result in a "Argument list too long" exception for very long caches
-        cacheFile = cacheOutput;
+        cacheFile = assertPathInAllowedRoots(cacheOutput, 'cache', true);
     }
     else {
-        if (external_process_namespaceObject.env.RUNNER_TEMP && !external_fs_namespaceObject.existsSync(external_process_namespaceObject.env.RUNNER_TEMP)) {
-            external_fs_namespaceObject.mkdirSync(external_process_namespaceObject.env.RUNNER_TEMP);
+        const tempDir = runnerTempDir();
+        if (!external_fs_namespaceObject.existsSync(tempDir)) {
+            external_fs_namespaceObject.mkdirSync(tempDir, { recursive: true });
         }
-        cacheFile = `${external_process_namespaceObject.env.RUNNER_TEMP}/rcba-cache.json`;
+        cacheFile = external_path_namespaceObject.join(tempDir, 'rcba-cache.json');
         core_debug(`Defined cacheFile as ${cacheFile}`);
     }
     try {
@@ -64470,11 +64531,12 @@ function checkExportedData(exportCache, cacheInput) {
             cache = JSON.parse(cacheInput);
         }
         else {
-            if (!external_fs_namespaceObject.existsSync(cacheInput)) {
+            const cachePath = assertPathInAllowedRoots(cacheInput, 'cache', true);
+            if (!external_fs_namespaceObject.existsSync(cachePath)) {
                 throw new Error(`💥 The provided cache file does not exist`);
             }
             else {
-                cache = JSON.parse(external_fs_namespaceObject.readFileSync(cacheInput, 'utf8'));
+                cache = JSON.parse(external_fs_namespaceObject.readFileSync(cachePath, 'utf8'));
             }
         }
         const diffInfo = cache.diffInfo;
@@ -64538,7 +64600,7 @@ function resolveMode(mode, commitMode) {
  */
 function resolveConfiguration(githubWorkspacePath, configurationFile) {
     if (configurationFile) {
-        const configurationPath = external_path_namespaceObject.resolve(githubWorkspacePath, configurationFile);
+        const configurationPath = assertPathInAllowedRoots(external_path_namespaceObject.resolve(githubWorkspacePath, configurationFile), 'configuration', false);
         core_debug(`configurationPath = '${configurationPath}'`);
         const providedConfiguration = readConfiguration(configurationPath);
         if (providedConfiguration) {
@@ -64639,7 +64701,7 @@ function mergeConfiguration(jc, fc, mode) {
  */
 function writeOutput(githubWorkspacePath, outputFile, changelog) {
     if (outputFile && changelog) {
-        const outputPath = external_path_namespaceObject.resolve(githubWorkspacePath, outputFile);
+        const outputPath = assertPathInAllowedRoots(external_path_namespaceObject.resolve(githubWorkspacePath, outputFile), 'outputFile', true);
         core_debug(`outputPath = '${outputPath}'`);
         try {
             external_fs_namespaceObject.writeFileSync(outputPath, changelog);
@@ -65125,6 +65187,12 @@ function retrieveProperty(pr, property, useCase) {
 
 ;// CONCATENATED MODULE: ./lib/pr-collector/regexUtils.js
 
+/**
+ * Maximum number of characters of an input string a configured regex is evaluated against.
+ * Longer values are truncated before matching to bound the cost of pathological (backtracking) patterns.
+ * Matches GitHub's maximum PR body size, so regular content is never affected.
+ */
+const MAX_REGEX_INPUT_LENGTH = 65536;
 function validateRegex(regex) {
     if (regex === undefined) {
         return null;
@@ -65171,6 +65239,10 @@ function buildRegex(regex, target, onProperty, method, onEmpty) {
 function transformStringToValues(value, extractor) {
     if (extractor.pattern == null) {
         return null;
+    }
+    if (value.length > MAX_REGEX_INPUT_LENGTH) {
+        warning(`⚠️ Input of ${value.length} characters exceeds the regex limit of ${MAX_REGEX_INPUT_LENGTH}, truncating before matching.`);
+        value = value.substring(0, MAX_REGEX_INPUT_LENGTH);
     }
     if (extractor.method === 'regexr') {
         const matches = transformRegexr(extractor.pattern, value, extractor.target);
@@ -66003,6 +66075,16 @@ var semver = __nccwpck_require__(2088);
 
 
 
+/**
+ * Validates a user supplied git ref (tag, branch, sha) before it is handed to git.
+ * Rejects empty values, a leading `-` (option injection), whitespace and control characters.
+ */
+function validateGitRef(ref) {
+    if (typeof ref !== 'string' || ref.length === 0 || ref.startsWith('-') || /[\s\x00-\x1f\x7f]/.test(ref)) {
+        throw new Error(`💥 Invalid git ref '${String(ref).replace(/[^\x20-\x7e]/g, '?')}': refs must not be empty, start with '-', or contain whitespace/control characters.`);
+    }
+    return ref;
+}
 async function createCommandManager(workingDirectory) {
     return await GitCommandManager.createCommandManager(workingDirectory);
 }
@@ -66024,6 +66106,7 @@ class GitCommandManager {
         return revListOutput.stdout.trim();
     }
     async tagCreation(tagName) {
+        validateGitRef(tagName);
         const creationDate = await this.execGit(['for-each-ref', '--format="%(creatordate:rfc)"', `refs/tags/${tagName}`]);
         return creationDate.stdout.trim().replace(/"/g, '');
     }
@@ -66032,11 +66115,14 @@ class GitCommandManager {
         return tagsOutput.stdout.trim().split('\n').filter(tag => tag.trim() !== '');
     }
     async getTagCommit(tagName) {
-        const commitOutput = await this.execGit(['rev-list', '-n', '1', tagName]);
+        validateGitRef(tagName);
+        const commitOutput = await this.execGit(['rev-list', '-n', '1', '--end-of-options', tagName]);
         return commitOutput.stdout.trim();
     }
     async getDiffStats(base, head, includeOnlyPaths) {
-        const logArgs = ['diff', '--numstat', `${base}..${head}`];
+        validateGitRef(base);
+        validateGitRef(head);
+        const logArgs = ['diff', '--numstat', '--end-of-options', `${base}..${head}`];
         if (includeOnlyPaths) {
             logArgs.push('--', ...includeOnlyPaths);
         }
@@ -66061,9 +66147,12 @@ class GitCommandManager {
     async getCommitsBetween(base, head, includeOnlyPaths) {
         const FIELD_SEP = '\x1f'; // unit separator — used for splitting output
         const RECORD_SEP = '\x00'; // null byte — used for splitting output
+        validateGitRef(base);
+        validateGitRef(head);
         const logArgs = [
             'log',
             '--pretty=format:%x00%H%x1f%an%x1f%ae%x1f%aI%x1f%s%x1f%b',
+            '--end-of-options',
             `${base}..${head}`
         ];
         if (includeOnlyPaths) {
@@ -67577,9 +67666,9 @@ class GithubRepository extends BaseRepository {
         while (hasNextPage && tagsInfo.length < maxTagsToFetch) {
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             const result = await this.octokit.graphql(`
-      {
-        repository(owner: "${owner}", name: "${repo}") {
-          refs(refPrefix: "refs/tags/", first: ${pageSize}, after: ${cursor ? `"${cursor}"` : 'null'}, orderBy: {field: TAG_COMMIT_DATE, direction: DESC}) {
+      query ($owner: String!, $repo: String!, $first: Int!, $after: String) {
+        repository(owner: $owner, name: $repo) {
+          refs(refPrefix: "refs/tags/", first: $first, after: $after, orderBy: {field: TAG_COMMIT_DATE, direction: DESC}) {
             pageInfo {
               hasNextPage
               endCursor
@@ -67604,7 +67693,7 @@ class GithubRepository extends BaseRepository {
           }
         }
       }
-    `);
+    `, { owner, repo, first: pageSize, after: cursor });
             const refs = result.repository.refs;
             hasNextPage = refs.pageInfo.hasNextPage && tagsInfo.length < maxTagsToFetch;
             cursor = refs.pageInfo.endCursor;

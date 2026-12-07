@@ -1,5 +1,6 @@
 import * as core from '@actions/core'
 import * as fs from 'fs'
+import * as os from 'os'
 import * as path from 'path'
 import {Configuration, DefaultCommitConfiguration, DefaultConfiguration, Placeholder} from './configuration.js'
 import moment from 'moment'
@@ -7,6 +8,72 @@ import {DiffInfo} from './pr-collector/commits.js'
 import {PullRequestInfo} from './pr-collector/pullRequests.js'
 import {Data, ReleaseNotesOptions} from './releaseNotesBuilder.js'
 import {env} from 'process'
+
+/**
+ * Resolves symlinks for the given path. If the path (or its tail) does not exist yet, the closest existing
+ * ancestor is resolved and the remaining segments are appended.
+ */
+function realpathLenient(target: string): string {
+  const resolved = path.resolve(target)
+  const pending: string[] = []
+  let current = resolved
+  // eslint-disable-next-line no-constant-condition
+  while (true) {
+    try {
+      const real = fs.realpathSync(current)
+      return pending.length > 0 ? path.join(real, ...pending.reverse()) : real
+    } catch {
+      const parent = path.dirname(current)
+      if (parent === current) {
+        return resolved
+      }
+      pending.push(path.basename(current))
+      current = parent
+    }
+  }
+}
+
+function isInside(root: string, candidate: string): boolean {
+  const rel = path.relative(root, candidate)
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))
+}
+
+/**
+ * The workspace root; falls back to the current working directory if `GITHUB_WORKSPACE` is not defined.
+ */
+function workspaceRoot(): string {
+  return path.resolve(env.GITHUB_WORKSPACE || process.cwd())
+}
+
+/**
+ * The runner temp directory; falls back to the OS temp directory if `RUNNER_TEMP` is not defined.
+ */
+export function runnerTempDir(): string {
+  return path.resolve(env.RUNNER_TEMP || os.tmpdir())
+}
+
+/**
+ * Ensures the (symlink resolved) target is located within `GITHUB_WORKSPACE`, or optionally `RUNNER_TEMP`.
+ * Throws a descriptive error otherwise. Returns the resolved (not realpath'd) absolute path.
+ */
+export function assertPathInAllowedRoots(target: string, inputName: string, allowRunnerTemp: boolean): string {
+  const resolved = path.resolve(target)
+  const real = realpathLenient(resolved)
+  const roots = [workspaceRoot()]
+  if (allowRunnerTemp) {
+    roots.push(runnerTempDir())
+  }
+  for (const root of roots) {
+    if (isInside(realpathLenient(root), real)) {
+      return resolved
+    }
+  }
+  throw new Error(
+    `💥 The '${inputName}' input ('${target}') resolves to '${real}', which is outside of the allowed ${
+      allowRunnerTemp ? 'GITHUB_WORKSPACE or RUNNER_TEMP' : 'GITHUB_WORKSPACE'
+    } directory.`
+  )
+}
 
 /**
  * Resolves the repository path, relatively to the GITHUB_WORKSPACE
@@ -21,6 +88,7 @@ export function retrieveRepositoryPath(providedPath: string): string {
 
   let repositoryPath = providedPath || '.'
   repositoryPath = path.resolve(githubWorkspacePath, repositoryPath)
+  assertPathInAllowedRoots(repositoryPath, 'path', false)
   core.debug(`repositoryPath = '${repositoryPath}'`)
   return repositoryPath
 }
@@ -31,12 +99,13 @@ export function writeCacheData(data: Data, cacheOutput: string | null): void {
   if (cacheOutput && !cacheOutput.startsWith('{')) {
     // legacy handling, originally we allowed cache as direct string.
     // However, this can result in a "Argument list too long" exception for very long caches
-    cacheFile = cacheOutput
+    cacheFile = assertPathInAllowedRoots(cacheOutput, 'cache', true)
   } else {
-    if (env.RUNNER_TEMP && !fs.existsSync(env.RUNNER_TEMP)) {
-      fs.mkdirSync(env.RUNNER_TEMP)
+    const tempDir = runnerTempDir()
+    if (!fs.existsSync(tempDir)) {
+      fs.mkdirSync(tempDir, {recursive: true})
     }
-    cacheFile = `${env.RUNNER_TEMP}/rcba-cache.json`
+    cacheFile = path.join(tempDir, 'rcba-cache.json')
     core.debug(`Defined cacheFile as ${cacheFile}`)
   }
 
@@ -73,10 +142,11 @@ export function checkExportedData(exportCache: boolean, cacheInput: string | nul
     if (legacyJsonCache) {
       cache = JSON.parse(cacheInput)
     } else {
-      if (!fs.existsSync(cacheInput)) {
+      const cachePath = assertPathInAllowedRoots(cacheInput, 'cache', true)
+      if (!fs.existsSync(cachePath)) {
         throw new Error(`💥 The provided cache file does not exist`)
       } else {
-        cache = JSON.parse(fs.readFileSync(cacheInput, 'utf8'))
+        cache = JSON.parse(fs.readFileSync(cachePath, 'utf8'))
       }
     }
 
@@ -149,7 +219,7 @@ export function resolveMode(mode: string | undefined, commitMode: boolean): 'PR'
  */
 export function resolveConfiguration(githubWorkspacePath: string, configurationFile: string): Configuration | undefined {
   if (configurationFile) {
-    const configurationPath = path.resolve(githubWorkspacePath, configurationFile)
+    const configurationPath = assertPathInAllowedRoots(path.resolve(githubWorkspacePath, configurationFile), 'configuration', false)
     core.debug(`configurationPath = '${configurationPath}'`)
     const providedConfiguration = readConfiguration(configurationPath)
     if (providedConfiguration) {
@@ -249,7 +319,7 @@ export function mergeConfiguration(jc?: Configuration, fc?: Configuration, mode?
  */
 export function writeOutput(githubWorkspacePath: string, outputFile: string, changelog: string | null): void {
   if (outputFile && changelog) {
-    const outputPath = path.resolve(githubWorkspacePath, outputFile)
+    const outputPath = assertPathInAllowedRoots(path.resolve(githubWorkspacePath, outputFile), 'outputFile', true)
     core.debug(`outputPath = '${outputPath}'`)
     try {
       fs.writeFileSync(outputPath, changelog)

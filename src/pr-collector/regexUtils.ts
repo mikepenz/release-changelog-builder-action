@@ -1,6 +1,13 @@
 import * as core from '@actions/core'
 import {Extractor, Property, Regex, RegexTransformer} from './types.js'
 
+/**
+ * Maximum number of characters of an input string a configured regex is evaluated against.
+ * Longer values are truncated before matching to bound the cost of pathological (backtracking) patterns.
+ * Matches GitHub's maximum PR body size, so regular content is never affected.
+ */
+export const MAX_REGEX_INPUT_LENGTH = 65536
+
 export function validateRegex(regex?: Regex): RegexTransformer | null {
   if (regex === undefined) {
     return null
@@ -54,6 +61,11 @@ export function buildRegex(
 export function transformStringToValues(value: string, extractor: RegexTransformer): string[] | null {
   if (extractor.pattern == null) {
     return null
+  }
+
+  if (value.length > MAX_REGEX_INPUT_LENGTH) {
+    core.warning(`⚠️ Input of ${value.length} characters exceeds the regex limit of ${MAX_REGEX_INPUT_LENGTH}, truncating before matching.`)
+    value = value.substring(0, MAX_REGEX_INPUT_LENGTH)
   }
 
   if (extractor.method === 'regexr') {

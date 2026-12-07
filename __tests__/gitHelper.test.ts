@@ -10,7 +10,10 @@ const R = '\x00' // null byte (record delimiter)
  * Multi-line commit bodies produce extra lines that yield undefined fields.
  */
 function parseLegacy(stdout: string) {
-  const lines = stdout.trim().split('\n').filter((line: string) => line.trim() !== '')
+  const lines = stdout
+    .trim()
+    .split('\n')
+    .filter((line: string) => line.trim() !== '')
   return lines.map((line: string) => {
     const [sha, authorName, authorEmail, authorDate, subject, body] = line.split('|')
     return {sha, subject, message: body, author: authorEmail, authorName, authorDate}
@@ -92,9 +95,7 @@ describe('getCommitsBetween', () => {
     expect(result.commits[1].sha).toBe('7fc5c50cdd345ca03fc7f17e18a7a4900fc04c7c')
     expect(result.commits[1].subject).toBe("Merge pull request 'Major CSS / JS overhaul' (#57) from map into main")
     // Multi-line body must be fully preserved
-    expect(result.commits[1].message).toBe(
-      'Reviewed-on: https://example.com/pulls/57\nReviewed-by: chosen <chosen@example.com>'
-    )
+    expect(result.commits[1].message).toBe('Reviewed-on: https://example.com/pulls/57\nReviewed-by: chosen <chosen@example.com>')
 
     expect(result.commits[2].sha).toBe('ffa3f0034d2028024f2175f95bb5507e672418e1')
     expect(result.commits[2].subject).toBe('Fix image loading')
