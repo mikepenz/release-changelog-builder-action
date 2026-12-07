@@ -57,8 +57,37 @@ jobs:
           comment: true
           detailed_summary: true
 
-  commit-dist:
+  # Builds dist from the PR code in an unprivileged job: read-only token, no secrets, no install scripts.
+  build-dist:
     needs: build
+    if: |
+      github.event_name == 'pull_request' &&
+      startsWith(github.head_ref, 'renovate/') &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (github.actor == github.repository_owner || github.actor == 'renovate-mike[bot]')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7
+        with:
+          ref: ${{ github.event.pull_request.head.ref }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020  # v7
+        with:
+          node-version: 24.x
+      - run: npm ci --ignore-scripts && npm run build && npm run package
+      - name: Upload rebuilt dist
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+          retention-days: 1
+
+  # Never executes PR code: only downloads the built artifact, commits it and pushes using the privileged token.
+  commit-dist:
+    needs: build-dist
     if: |
       github.event_name == 'pull_request' &&
       startsWith(github.head_ref, 'renovate/') &&
@@ -72,16 +101,21 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.ref }}
           persist-credentials: false
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020  # v7
+      - name: Download rebuilt dist
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8.0.1
         with:
-          node-version: 24.x
-      - run: npm ci && npm run build && npm run package
+          name: dist
+          path: ${{ runner.temp }}/dist
       - name: Commit rebuilt dist
         env:
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
           REPOSITORY: ${{ github.repository }}
           RENOVATE_TOKEN: ${{ secrets.RENOVATE_TOKEN }}
+          DIST_DIR: ${{ runner.temp }}/dist
         run: |
+          rm -rf dist
+          mkdir dist
+          cp -R "${DIST_DIR}/." dist/
           git config user.name "Mike Penz"
           git config user.email "opensource-bot@mikepenz.dev"
           git add dist/

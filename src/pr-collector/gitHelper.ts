@@ -2,6 +2,17 @@ import * as exec from '@actions/exec'
 import * as io from '@actions/io'
 import {directoryExistsSync} from './utils.js'
 
+/**
+ * Validates a user supplied git ref (tag, branch, sha) before it is handed to git.
+ * Rejects empty values, a leading `-` (option injection), whitespace and control characters.
+ */
+export function validateGitRef(ref: string): string {
+  if (typeof ref !== 'string' || ref.length === 0 || ref.startsWith('-') || /[\s\x00-\x1f\x7f]/.test(ref)) {
+    throw new Error(`💥 Invalid git ref '${String(ref).replace(/[^\x20-\x7e]/g, '?')}': refs must not be empty, start with '-', or contain whitespace/control characters.`)
+  }
+  return ref
+}
+
 export async function createCommandManager(workingDirectory: string): Promise<GitCommandManager> {
   return await GitCommandManager.createCommandManager(workingDirectory)
 }
@@ -29,6 +40,7 @@ class GitCommandManager {
   }
 
   async tagCreation(tagName: string): Promise<string> {
+    validateGitRef(tagName)
     const creationDate = await this.execGit(['for-each-ref', '--format="%(creatordate:rfc)"', `refs/tags/${tagName}`])
     return creationDate.stdout.trim().replace(/"/g, '')
   }
@@ -39,7 +51,8 @@ class GitCommandManager {
   }
 
   async getTagCommit(tagName: string): Promise<string> {
-    const commitOutput = await this.execGit(['rev-list', '-n', '1', tagName])
+    validateGitRef(tagName)
+    const commitOutput = await this.execGit(['rev-list', '-n', '1', '--end-of-options', tagName])
     return commitOutput.stdout.trim()
   }
 
@@ -49,7 +62,9 @@ class GitCommandManager {
     deletions: number;
     changes: number;
   }> {
-    const logArgs = ['diff', '--numstat', `${base}..${head}`]
+    validateGitRef(base)
+    validateGitRef(head)
+    const logArgs = ['diff', '--numstat', '--end-of-options', `${base}..${head}`]
     if (includeOnlyPaths) {
       logArgs.push('--', ...includeOnlyPaths)
     }
@@ -89,9 +104,12 @@ class GitCommandManager {
   }> {
     const FIELD_SEP = '\x1f' // unit separator — used for splitting output
     const RECORD_SEP = '\x00' // null byte — used for splitting output
+    validateGitRef(base)
+    validateGitRef(head)
     const logArgs = [
       'log',
       '--pretty=format:%x00%H%x1f%an%x1f%ae%x1f%aI%x1f%s%x1f%b',
+      '--end-of-options',
       `${base}..${head}`
     ]
     if (includeOnlyPaths) {

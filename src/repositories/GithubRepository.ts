@@ -284,10 +284,11 @@ export class GithubRepository extends BaseRepository {
     let cursor: string | null = null
     while (hasNextPage && tagsInfo.length < maxTagsToFetch) {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const result: any = await this.octokit.graphql(`
-      {
-        repository(owner: "${owner}", name: "${repo}") {
-          refs(refPrefix: "refs/tags/", first: ${pageSize}, after: ${cursor ? `"${cursor}"` : 'null'}, orderBy: {field: TAG_COMMIT_DATE, direction: DESC}) {
+      const result: any = await this.octokit.graphql(
+        `
+      query ($owner: String!, $repo: String!, $first: Int!, $after: String) {
+        repository(owner: $owner, name: $repo) {
+          refs(refPrefix: "refs/tags/", first: $first, after: $after, orderBy: {field: TAG_COMMIT_DATE, direction: DESC}) {
             pageInfo {
               hasNextPage
               endCursor
@@ -312,7 +313,9 @@ export class GithubRepository extends BaseRepository {
           }
         }
       }
-    `)
+    `,
+        {owner, repo, first: pageSize, after: cursor}
+      )
 
       const refs = result.repository.refs
       hasNextPage = refs.pageInfo.hasNextPage && tagsInfo.length < maxTagsToFetch
