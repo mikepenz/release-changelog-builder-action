@@ -244,8 +244,8 @@ export class PullRequests {
         if (reviews && (reviews?.length || 0) > 0) {
           core.info(`ℹ️ Retrieved ${reviews.length || 0} review(s) for PR ${owner}/${repo}/#${pr.number}`)
 
-          // backwards compatibility
-          pr.approvedReviewers = reviews.filter(r => r.state === 'APPROVED').map(r => r.author)
+          // backwards compatibility, a reviewer can approve the same PR more than once
+          pr.approvedReviewers = Array.from(new Set(reviews.filter(r => r.state === 'APPROVED').map(r => r.author)))
         } else {
           core.debug(`No reviewer(s) for PR ${owner}/${repo}/#${pr.number}`)
         }
