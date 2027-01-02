@@ -299,17 +299,13 @@ function stringTags(tags: TagInfo[]): TagInfo[] {
   return tags.sort((b, a) => {
     const partsA = a.name.replace(/^v/, '').split('-')
     const partsB = b.name.replace(/^v/, '').split('-')
-    const versionCompare = partsA[0].localeCompare(partsB[0])
-    if (versionCompare !== 0) {
-      return versionCompare
-    } else {
-      if (partsA.length === 1) {
-        return 0
-      } else if (partsB.length === 1) {
-        return 1
-      } else {
-        return partsA[1].localeCompare(partsB[1])
+    for (let i = 0; i < Math.min(partsA.length, partsB.length); i++) {
+      const partCompare = partsA[i].localeCompare(partsB[i])
+      if (partCompare !== 0) {
+        return partCompare
       }
     }
+    // a release is newer than its pre-releases
+    return partsB.length - partsA.length
   })
 }

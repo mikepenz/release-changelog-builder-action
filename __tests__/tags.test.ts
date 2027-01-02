@@ -98,6 +98,37 @@ test('Should order tags alphabetical', async () => {
   expect(sorted).toStrictEqual(`a,20.0.2,2.0.0,1000.0.0,10.1.0,10.1.0-2,10.0.0,1.0.0,1.0.0-a01,v1,0.1.0-b01,0.0.1,0.0.1-rc01`)
 })
 
+test('Should order a release before its pre-releases independent of the input order', async () => {
+  const names = ['0.9.0', '1.0.0-rc01', '1.0.0-rc02', '1.0.0', '1.1.0']
+  const expected = `1.1.0,1.0.0,1.0.0-rc02,1.0.0-rc01,0.9.0`
+
+  for (const input of [names, [...names].reverse()]) {
+    const tags: TagInfo[] = input.map(name => ({name, commit: ''}))
+    const sorted = prepareAndSortTags(tags, {method: 'sort'}).map(tag => tag.name)
+
+    expect(sorted.join(',')).toStrictEqual(expected)
+  }
+})
+
+test('Should order a prefixed release before its pre-releases', async () => {
+  const expected = `api-1.1.0,api-1.0.0,api-1.0.0-rc02,api-1.0.0-rc01`
+
+  for (const input of [expected.split(','), expected.split(',').reverse()]) {
+    const tags: TagInfo[] = input.map(name => ({name, commit: ''}))
+    const sorted = prepareAndSortTags(tags, {method: 'sort'}).map(tag => tag.name)
+
+    expect(sorted.join(',')).toStrictEqual(expected)
+  }
+})
+
+test('Should compare the full suffix of date like tags', async () => {
+  const tags: TagInfo[] = ['2026-01-02', '2026-01-15', '2026-02-01'].map(name => ({name, commit: ''}))
+
+  const sorted = prepareAndSortTags(tags, {method: 'sort'}).map(tag => tag.name)
+
+  expect(sorted.join(',')).toStrictEqual(`2026-02-01,2026-01-15,2026-01-02`)
+})
+
 test('Should filter tags correctly using the regex', async () => {
   const tags: TagInfo[] = [
     {name: 'api-0.0.1', commit: ''},
